@@ -377,7 +377,19 @@ pub struct BattleUi {
     /// opponent left), and every battler's nickname.
     pub targets: [Target; 4],
     pub names: [Vec<u16>; 4],
+    /// Every battler's nickname from the battle's copy of its party (decrypted): what `names`
+    /// falls back on where `battlemon` is empty (a link battle's guest: the battle's logic, and
+    /// its battlemon, run on the host only; the v0.7.3 play test's team boss).
+    pub party_names: [Vec<u16>; 4],
+    /// How the battle ended so far (pret `BattleSystem.battleOutcomeFlag`, 0 while it runs;
+    /// [`OUTCOME_CAUGHT`] after a catch).
+    pub outcome: u8,
 }
+
+/// `BattleSystem.battleOutcomeFlag` (hg-engine src/battle/coop_link_battle.c `BSYS_OUTCOME`).
+const SYSTEM_OUTCOME: u32 = 0x2420;
+/// pret include/constants/battle.h `BATTLE_OUTCOME_MON_CAUGHT`.
+pub const OUTCOME_CAUGHT: u8 = 4;
 
 struct Ram<'a>(&'a [u8]);
 
@@ -426,7 +438,8 @@ pub fn read(main_ram: &[u8]) -> Option<BattleUi> {
             (0..len as u32).map(|i| r.u16(s + 8 + i * 2)).collect()
         })
         .unwrap_or_default();
-    let (boxes, names) = read_boxes(&r, system);
+    let (boxes, names, party_names) = read_boxes(&r, system);
+    let outcome = r.u8(system + SYSTEM_OUTCOME).unwrap_or(0);
     let Some(input) = r.ptr(system + SYSTEM_INPUT) else {
         return Some(BattleUi {
             menu: -1,
@@ -434,6 +447,8 @@ pub fn read(main_ram: &[u8]) -> Option<BattleUi> {
             bag_or_party,
             boxes,
             names,
+            party_names,
+            outcome,
             ..BattleUi::default()
         });
     };
@@ -494,13 +509,59 @@ pub fn read(main_ram: &[u8]) -> Option<BattleUi> {
         party,
         targets,
         names,
+        party_names,
+        outcome,
     })
 }
 
+/// `BattleSystem.trainerParty[4]` (hg-engine include/battle.h): each battler's party, as the game
+/// keeps it (`Party`: two counts, then the Pokémon, 0xEC bytes each).
+const SYSTEM_PARTIES: u32 = 0x68;
+const PARTY_MONS: u32 = 8;
+const PARTY_MON_SIZE: u32 = 0xEC;
+/// `BattleHpBar.monId`: the party slot of the box's Pokémon (pret include/battle/battle.h).
+const HP_BAR_MON_ID: u32 = 0x26;
+
+/// A party Pokémon's nickname from the game's encrypted data (pret `BoxPokemon`: personality,
+/// flags, checksum, then four 32-byte blocks in an order the personality picks, encrypted with
+/// the checksum's generator unless the box data is decrypted (flags bit 1); the nickname is the
+/// first 11 characters of block C).
+fn party_nickname(r: &Ram<'_>, mon: u32) -> Option<Vec<u16>> {
+    // Where block C lies for each order (A B C D in the order stored).
+    const ORDERS: [&[u8; 4]; 24] = [
+        b"ABCD", b"ABDC", b"ACBD", b"ACDB", b"ADBC", b"ADCB", b"BACD", b"BADC", b"BCAD", b"BCDA",
+        b"BDAC", b"BDCA", b"CABD", b"CADB", b"CBAD", b"CBDA", b"CDAB", b"CDBA", b"DABC", b"DACB",
+        b"DBAC", b"DBCA", b"DCAB", b"DCBA",
+    ];
+    let pid = r.u32(mon)?;
+    let flags = r.u16(mon + 4)?;
+    let checksum = r.u16(mon + 6)?;
+    let mut data: Vec<u16> = (0..64)
+        .map(|i| r.u16(mon + 8 + i * 2))
+        .collect::<Option<_>>()?;
+    if flags & 2 == 0 {
+        let mut seed = u32::from(checksum);
+        for w in &mut data {
+            seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x6073);
+            *w ^= (seed >> 16) as u16;
+        }
+    }
+    let order = ORDERS[(((pid & 0x3_E000) >> 13) % 24) as usize];
+    let at = order.iter().position(|&b| b == b'C')? * 16;
+    Some(
+        data[at..at + 11]
+            .iter()
+            .copied()
+            .take_while(|&c| c != 0xFFFF)
+            .collect(),
+    )
+}
+
 /// Every battler's HP box, and every battler's nickname.
-fn read_boxes(r: &Ram<'_>, system: u32) -> (Vec<HpBox>, [Vec<u16>; 4]) {
+fn read_boxes(r: &Ram<'_>, system: u32) -> (Vec<HpBox>, [Vec<u16>; 4], [Vec<u16>; 4]) {
     let mut boxes = Vec::new();
     let mut names: [Vec<u16>; 4] = Default::default();
+    let mut party_names: [Vec<u16>; 4] = Default::default();
     let context = r.ptr(system + SYSTEM_CONTEXT);
     let battlers = r.u32(system + SYSTEM_MAX_BATTLERS).unwrap_or(0).min(4);
     let mon = |battler: u32| context.map(|c| c + CONTEXT_BATTLEMON + battler * BATTLEMON_SIZE);
@@ -520,6 +581,17 @@ fn read_boxes(r: &Ram<'_>, system: u32) -> (Vec<HpBox>, [Vec<u16>; 4]) {
         let Some(battler) = r.u8(bar + 0x24) else {
             continue;
         };
+        let b = usize::from(battler & 3);
+        if let Some(slot) = r.u8(bar + HP_BAR_MON_ID).filter(|&s| s < 6)
+            && let Some(party) = r.ptr(system + SYSTEM_PARTIES + u32::from(battler & 3) * 4)
+            && let Some(name) =
+                party_nickname(r, party + PARTY_MONS + u32::from(slot) * PARTY_MON_SIZE)
+        {
+            if names[b].is_empty() {
+                names[b] = name.clone();
+            }
+            party_names[b] = name;
+        }
         let sprite = r.ptr(bar + 4).and_then(|box_obj| r.ptr(box_obj));
         let arrow = r.ptr(bar + 8).and_then(|obj| r.ptr(obj));
         let mut chars = Vec::new();
@@ -566,7 +638,7 @@ fn read_boxes(r: &Ram<'_>, system: u32) -> (Vec<HpBox>, [Vec<u16>; 4]) {
                 .and_then(|m| Some([r.u8(m + BATTLEMON_TYPE1)?, r.u8(m + BATTLEMON_TYPE1 + 1)?])),
         });
     }
-    (boxes, names)
+    (boxes, names, party_names)
 }
 
 /// The player's party balls, when the touch screen draws them.
@@ -612,4 +684,47 @@ pub fn box_moves(ui: &BattleUi, shift: i32) -> Vec<[i32; 7]> {
                 .map(move |&[lo, hi]| [x0, y0, x1, y1, dx, lo as i32, hi as i32])
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAIN_RAM, Ram, party_nickname};
+
+    /// A Pokémon stored as the game stores it: block C (the nickname) placed by the
+    /// personality's order, the 64 words encrypted with the checksum's generator.
+    fn stored(pid: u32, checksum: u16, name: &[u16]) -> Vec<u8> {
+        let order = (((pid & 0x3_E000) >> 13) % 24) as usize;
+        let orders = [
+            "ABCD", "ABDC", "ACBD", "ACDB", "ADBC", "ADCB", "BACD", "BADC", "BCAD", "BCDA", "BDAC",
+            "BDCA", "CABD", "CADB", "CBAD", "CBDA", "CDAB", "CDBA", "DABC", "DACB", "DBAC", "DBCA",
+            "DCAB", "DCBA",
+        ];
+        let at = orders[order].find('C').unwrap() * 16;
+        let mut words = [0x1234u16; 64];
+        words[at..at + 11].fill(0xFFFF);
+        words[at..at + name.len()].copy_from_slice(name);
+        let mut seed = u32::from(checksum);
+        for w in &mut words {
+            seed = seed.wrapping_mul(0x41C6_4E6D).wrapping_add(0x6073);
+            *w ^= (seed >> 16) as u16;
+        }
+        let mut out = pid.to_le_bytes().to_vec();
+        out.extend(0u16.to_le_bytes());
+        out.extend(checksum.to_le_bytes());
+        out.extend(words.iter().flat_map(|w| w.to_le_bytes()));
+        out
+    }
+
+    #[test]
+    fn a_nickname_is_read_from_the_encrypted_party() {
+        let name = [0x12D, 0x13F, 0x14C, 0x14B]; // four characters
+        for pid in [0u32, 0x0001_A000, 0x0002_E000, 0xDEAD_BEEF] {
+            let ram = stored(pid, 0xBEEF, &name);
+            assert_eq!(
+                party_nickname(&Ram(&ram), MAIN_RAM),
+                Some(name.to_vec()),
+                "pid {pid:#x}"
+            );
+        }
+    }
 }

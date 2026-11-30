@@ -805,7 +805,20 @@ impl Bridge {
             let ram = m.main_ram();
             self.new_game_intro = oak_speech_running(ram);
             self.game_started = ram[mailbox + WAS_IN_ACTIVE_SESSION] == 1 || self.new_game_intro;
-            self.battle_ui = crate::battle_ui::read(ram);
+            let battle = crate::battle_ui::read(ram);
+            // A Pokémon caught: a backup once the battle is over, besides the timed ones (the
+            // v0.7.3 play test; a Nuzlocke's catches are worth keeping). The outcome is set while
+            // the battle closes; the backup waits for a safe moment in the field.
+            if self
+                .battle_ui
+                .as_ref()
+                .is_some_and(|b| b.outcome == crate::battle_ui::OUTCOME_CAUGHT)
+                && battle.is_none()
+            {
+                log::info!("a Pokémon was caught: a backup soon");
+                self.backup_soon();
+            }
+            self.battle_ui = battle;
             self.naming = crate::naming::read(ram);
         }
         if self.update_save_slot(m, mailbox) {
