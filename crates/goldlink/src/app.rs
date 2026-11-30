@@ -244,10 +244,13 @@ pub struct GameApp {
     band_window: Option<[usize; 4]>,
     /// The Pokédex's registration page after a catch is up (`hud::pokedex_page_shown`): no band.
     pokedex_page: bool,
-    /// The Poké Mart's list to buy from is on the touch screen (`hud::mart_list_shown`): it pops up.
+    /// The Poké Mart's list to buy from, or its "how many?", is on the touch screen
+    /// (`hud::mart_list_shown`, `hud::mart_quantity_shown`): it pops up.
     mart_list: bool,
     /// The touch screen shows a Pokémon's summary: both screens side by side.
     summary: bool,
+    /// An Egg is hatching (`Frame::hatching`): the touch screen stays down, off the animation.
+    hatching: bool,
     /// When the white box was last drawn, and Up and Down through it as a list
     /// (`crate::list_nav`).
     box_drawn_at: Option<Instant>,
@@ -382,6 +385,7 @@ impl GameApp {
             pokedex_page: false,
             mart_list: false,
             summary: false,
+            hatching: false,
             box_drawn_at: None,
             list_nav: Default::default(),
             wide: None,
@@ -651,8 +655,10 @@ impl GameApp {
                         self.pokegear_hold = self.pokegear_hold.saturating_sub(1);
                     }
                     self.choices = hud::touch_choices(bottom);
-                    self.mart_list = hud::mart_list_shown(bottom);
+                    self.mart_list =
+                        hud::mart_list_shown(bottom) || hud::mart_quantity_shown(bottom);
                     self.summary = hud::summary_shown(bottom);
+                    self.hatching = frame.hatching;
                     if frame.running_shoes.is_some()
                         && let Some(img) = shoes_icon(&frame.pixels[256 * 192..])
                     {
@@ -1412,7 +1418,9 @@ impl GameApp {
                 };
             }
         }
-        let wanted = matches!(scene, Scene::StartMenu | Scene::App)
+        // Not while an Egg hatches: its touch screen is decoration, and the pop-up covered the
+        // hatching (the v0.7.3 play test).
+        let wanted = (matches!(scene, Scene::StartMenu | Scene::App) && !self.hatching)
             || self.mart_list
             || self.typing.naming.is_some()
             || battle.is_some_and(|b| b.bag_or_party || (b.waiting && !hud_draws));

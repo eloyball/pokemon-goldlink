@@ -79,11 +79,17 @@ pub struct Frame {
     pub attached: Option<goldlink_core::Attached>,
     /// The running shoes: `None` until the player has them, then whether running is locked on.
     pub running_shoes: Option<bool>,
+    /// An Egg is hatching (its scene, pret OVY_95, is loaded): the one-screen layout leaves the
+    /// touch screen down, over the animation it would cover (the v0.7.3 play test).
+    pub hatching: bool,
 }
 
 /// How far either side of the DS screen's edge a row's scene must be a near wall to be sealed
 /// (`Frame::wide_near`; pixels).
 pub const SEAL_REACH: usize = 6;
+
+/// The Egg hatching scene's overlay (pret src/hatch_egg_task.c `sApplication_HatchEgg`, OVY_95).
+pub const HATCH_EGG_OVERLAY: u32 = 95;
 
 /// The top screen's 3D depth and what the game is doing, for the lighting (UC11).
 #[derive(Debug, Clone)]
@@ -181,6 +187,7 @@ impl Runner {
                 fixed: Vec::new(),
                 attached: None,
                 running_shoes: None,
+                hatching: false,
             }),
             audio: Mutex::new(AudioRing::new()),
             events: Mutex::new(Vec::new()),
@@ -474,6 +481,7 @@ fn run(
             };
             f.attached = f.steady_shift.and_then(|_| emu.nds.attached(side));
             f.running_shoes = emu.running_shoes();
+            f.hatching = emu.overlay_loaded(HATCH_EGG_OVERLAY);
             f.seq = emu.frame_count();
             light = std::mem::replace(&mut f.light, light_now);
         }

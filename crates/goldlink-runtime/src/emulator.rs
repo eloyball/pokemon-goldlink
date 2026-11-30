@@ -126,6 +126,11 @@ impl Emulator {
             .then(|| ram[at + 2] != 0 || ram[at + 3] != 0)
     }
 
+    /// Whether the game has this overlay loaded (`overlay_loaded`).
+    pub fn overlay_loaded(&self, id: u32) -> bool {
+        overlay_loaded(self.nds.main_ram(), id)
+    }
+
     /// Locks running on or off, as the shoes button does (the game reads it every frame).
     pub fn set_running_shoes(&mut self, on: bool) {
         if let Some(at) = running_shoes_at(self.nds.main_ram()) {
@@ -313,6 +318,21 @@ pub fn screen_hash(emu: &Emulator) -> u64 {
 /// constants/save_arrays.h: its header in hg-engine's `SaveData.arrayHeaders`, 0x2F014, checked by
 /// its id and size), the player 0x6C into it (pret src/save_local_field_data.c: five 20-byte
 /// `Location`s, three u16 and a u8, 4-aligned). None when anything doesn't check out.
+/// Whether the game has overlay `id` loaded: pret src/poke_overlay.c `sOverlayRegions`, three
+/// regions of eight `{ u32 id, BOOL active }` (at 0x021D0DF0: pret c436b8610^ asm/poke_overlay.s,
+/// `_021D0DF0`; the field shows 1, 2, 3, 27, 129 and 131 there).
+pub fn overlay_loaded(ram: &[u8], id: u32) -> bool {
+    const LOADED: usize = 0x021D_0DF0 - 0x0200_0000;
+    (0..24).any(|i| {
+        let at = LOADED + i * 8;
+        let word = |o: usize| {
+            ram.get(o..o + 4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+        };
+        word(at) == Some(id) && word(at + 4) == Some(1)
+    })
+}
+
 fn running_shoes_at(ram: &[u8]) -> Option<usize> {
     const BASE: u32 = 0x0200_0000;
     const SAVE_DATA_PTR: u32 = 0x021D_2228;

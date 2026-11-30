@@ -942,13 +942,28 @@ pub fn summary_shown(bottom: &[u32]) -> bool {
         (210, 170, 0x28_92FB),
         (240, 175, 0x28_92FB),
     ];
-    MARKS.iter().all(|&(x, y, v)| {
-        bottom.get(y * 256 + x).is_some_and(|&p| {
-            let (r, g, b) = channels(p);
-            let (vr, vg, vb) = channels(v);
-            r.abs_diff(vr) <= 8 && g.abs_diff(vg) <= 8 && b.abs_diff(vb) <= 8
+    // The Battle Moves page with a move opened, and the move to forget for a new one (an
+    // evolution's, a TM's: the same page, red to the edges; the v0.7.3 play test, the move to
+    // forget after an evolution under the pop-up): its red ground at the left edge and the top,
+    // the same Cancel button (measured raw from the PC, release v0.7.3: F36159).
+    const MOVES: [(usize, usize, u32); 6] = [
+        (2, 2, 0xF3_6159),
+        (128, 2, 0xF3_6159),
+        (2, 60, 0xF3_6159),
+        (2, 140, 0xF3_6159),
+        (210, 170, 0x28_92FB),
+        (240, 175, 0x28_92FB),
+    ];
+    let all = |marks: &[(usize, usize, u32)]| {
+        marks.iter().all(|&(x, y, v)| {
+            bottom.get(y * 256 + x).is_some_and(|&p| {
+                let (r, g, b) = channels(p);
+                let (vr, vg, vb) = channels(v);
+                r.abs_diff(vr) <= 8 && g.abs_diff(vg) <= 8 && b.abs_diff(vb) <= 8
+            })
         })
-    })
+    };
+    all(&MARKS) || all(&MOVES)
 }
 
 /// Whether the touch screen shows the Poké Mart's list to buy from (its slate header with the
@@ -971,6 +986,32 @@ pub fn mart_list_shown(bottom: &[u32]) -> bool {
         && [(0, 60), (0, 150), (128, 60), (128, 100), (128, 150)]
             .iter()
             .all(|&(x, y)| near(x, y, 0x38_9AFB))
+}
+
+/// Whether the touch screen shows the Poké Mart's "how many?" after an item was picked (measured
+/// raw, release v0.7.3, Cherrygrove's Air Mail): the money header's left end over its dark line
+/// (the clerk's question covers the rest), the blue ground at both edges and under the quantity,
+/// the teal BUY and blue CANCEL buttons. It pops up as the list does (the v0.7.3 play test: Tab
+/// to see it).
+pub fn mart_quantity_shown(bottom: &[u32]) -> bool {
+    const MARKS: [(usize, usize, u32); 9] = [
+        (2, 20, 0x71_8292),
+        (2, 32, 0x41_4141),
+        (2, 60, 0x38_9AFB),
+        (2, 100, 0x38_9AFB),
+        (250, 60, 0x38_9AFB),
+        (250, 150, 0x38_9AFB),
+        (120, 160, 0x38_9AFB),
+        (140, 175, 0x20_9A8A),
+        (220, 175, 0x49_71E3),
+    ];
+    MARKS.iter().all(|&(x, y, v)| {
+        bottom.get(y * 256 + x).is_some_and(|&p| {
+            let (r, g, b) = channels(p);
+            let (vr, vg, vb) = channels(v);
+            r.abs_diff(vr) <= 8 && g.abs_diff(vg) <= 8 && b.abs_diff(vb) <= 8
+        })
+    })
 }
 
 fn touch_choices_at(bottom: &[u32], column: usize) -> Vec<TouchChoice> {
@@ -1377,7 +1418,7 @@ mod window_tests {
 
 #[cfg(test)]
 mod choice_tests {
-    use super::{mart_list_shown, summary_shown, touch_choices};
+    use super::{mart_list_shown, mart_quantity_shown, summary_shown, touch_choices};
 
     /// The Poké Mart's question as the touch screen draws it (measured raw, the v0.7.1 mart route):
     /// three wide buttons (white 15 rows, D3D3D3 2, AAAAAA 15, 828282 2) on green, the first
@@ -1466,6 +1507,40 @@ mod choice_tests {
         }
         assert!(summary_shown(&px));
         assert!(!summary_shown(&mart_question()));
+    }
+
+    /// The Mart's "how many?" (release v0.7.3, Cherrygrove): the header's left end, the blue
+    /// ground, BUY and CANCEL; not the list (whose header runs across) and not the summary.
+    #[test]
+    fn the_marts_quantity_is_told() {
+        let mut px = vec![0x38_9AFBu32; 256 * 192];
+        for y in 0..30 {
+            px[y * 256..y * 256 + 84].fill(0x71_8292);
+        }
+        px[32 * 256..32 * 256 + 84].fill(0x41_4141);
+        px[175 * 256 + 140] = 0x20_9A8A;
+        px[175 * 256 + 220] = 0x49_71E3;
+        assert!(mart_quantity_shown(&px));
+        assert!(!mart_list_shown(&px));
+        assert!(!mart_quantity_shown(&mart_question()));
+        px[175 * 256 + 140] = 0x38_9AFB;
+        assert!(!mart_quantity_shown(&px));
+    }
+
+    /// A move opened on the Battle Moves page (the PC's summary, release v0.7.3): red to the
+    /// edges, the Cancel button where the other pages have it.
+    #[test]
+    fn the_summary_with_a_move_opened_is_told() {
+        let mut px = vec![0xF3_6159u32; 256 * 192];
+        for y in 0..152 {
+            px[y * 256 + 130..y * 256 + 256].fill(0x61_798A);
+        }
+        for (x, y) in [(210, 170), (240, 175)] {
+            px[y * 256 + x] = 0x28_92FB;
+        }
+        assert!(summary_shown(&px));
+        px[2 * 256 + 2] = 0xF8_D030; // the battle's own move to forget is yellow
+        assert!(!summary_shown(&px));
     }
 
     #[test]
