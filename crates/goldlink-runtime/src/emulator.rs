@@ -214,7 +214,13 @@ impl Emulator {
     pub fn frame(&mut self, input: Input) {
         self.nds.set_input(input.keys, input.touch);
         // Every frame, so a power cycle (which resets melonDS) can't leave it off or on.
-        self.nds.set_steady(self.steady && self.in_field);
+        let map = self.mailbox().map_or(0, |mb| {
+            let at = std::mem::offset_of!(CoopCommBlock, local_player)
+                + std::mem::offset_of!(goldlink_abi::CoopPlayerState, map_id);
+            u16::from_le_bytes([mb[at], mb[at + 1]])
+        });
+        let steady = self.steady && self.in_field && !STEADY_OFF_MAPS.contains(&map);
+        self.nds.set_steady(steady);
         self.nds.run_frame();
         self.frame += 1;
         self.after_frame();
@@ -318,6 +324,10 @@ pub fn screen_hash(emu: &Emulator) -> u64 {
 /// constants/save_arrays.h: its header in hg-engine's `SaveData.arrayHeaders`, 0x2F014, checked by
 /// its id and size), the player 0x6C into it (pret src/save_local_field_data.c: five 20-byte
 /// `Location`s, three u16 and a u8, 4-aligned). None when anything doesn't check out.
+/// Maps the smooth camera stays off in: Violet Gym (pret MAP_VIOLET_GYM, hg-engine MAP_T22GYM0101),
+/// whose own camera the steady one squeezed (the people flattened; the v0.7.3 play test).
+const STEADY_OFF_MAPS: [u16; 1] = [135];
+
 /// Whether the game has overlay `id` loaded: pret src/poke_overlay.c `sOverlayRegions`, three
 /// regions of eight `{ u32 id, BOOL active }` (at 0x021D0DF0: pret c436b8610^ asm/poke_overlay.s,
 /// `_021D0DF0`; the field shows 1, 2, 3, 27, 129 and 131 there).
