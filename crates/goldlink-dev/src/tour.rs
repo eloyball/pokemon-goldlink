@@ -2434,7 +2434,24 @@ const BOSS_STEPS: [&[Step]; 2] = [
         Step::Mark("at_boss"),
         Step::Peer("at_boss", 3600),
         Step::Press(Keys::A),
-        Step::Mash(60 * 240),
+        // A shot every 15 seconds (v0.7.4: the foes' HP boxes, the target menu's names).
+        Step::Mash(60 * 15),
+        Step::Shot("boss-1"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-2"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-3"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-4"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-5"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-6"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-7"),
+        Step::Mash(60 * 15),
+        Step::Shot("boss-8"),
+        Step::Mash(60 * 120),
         Step::Close,
     ],
     &[
@@ -3580,6 +3597,19 @@ impl FrameHook for TourHook {
                 // What the battle HUD reads at this shot, for the log.
                 if let Some(b) = goldlink::goldlink_bridge::battle_ui::read(emu.nds.main_ram()) {
                     let types: Vec<_> = b.boxes.iter().map(|x| (x.kind, x.types)).collect();
+                    let geo: Vec<_> = b
+                        .boxes
+                        .iter()
+                        .map(|x| (x.kind, x.battler, x.x, x.y, x.drawn, x.chars.clone()))
+                        .collect();
+                    let line = format!(
+                        "{name}: boxes {geo:?} moves {:?} names {:?} party names {:?}",
+                        goldlink::goldlink_bridge::battle_ui::box_moves(&b, 64),
+                        b.names,
+                        b.party_names
+                    );
+                    eprintln!("tour: {line}");
+                    s.log.push(line);
                     let line = format!(
                         "{name}: menu {} waiting {} cursor {:?} bag/party {} boxes' types {types:?}",
                         b.menu, b.waiting, b.cursor, b.bag_or_party
