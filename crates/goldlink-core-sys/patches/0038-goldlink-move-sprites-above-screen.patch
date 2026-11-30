@@ -1,0 +1,18 @@
+GoldLink: a sprite piece starting above the screen (its 8-bit y wrapped) is moved with
+its box: the double battle's upper foe box (v0.7.3 play test).
+
+--- a/src/GPU2D_Soft.h
++++ b/src/GPU2D_Soft.h
+@@ -107,7 +107,11 @@
+         // under its HP box): never moved with a box.
+         if (CurUnit->Num == 0 && ((attrib2 >> 10) & 3) != 3)
+         {
+-            s32 cx = x + width / 2, cy = (s32)top + height / 2;
++            // GoldLink: a piece starting above the screen has its 8-bit y wrapped (-16 reads
++            // 240): its centre is above the screen too (a double battle's upper foe box, at
++            // y 16, is two 64x64 pieces from y -16, and stayed in place, v0.7.3).
++            s32 top_y = (s32)top + height > 256 ? (s32)top - 256 : (s32)top;
++            s32 cx = x + width / 2, cy = top_y + height / 2;
+             // GoldLink: where the piece's characters start (1D mapping: tile units of 32 bytes
+             // times the boundary; 2D: 32 bytes). A move effect's copy of a Pokémon drawn as
+             // sprite pieces could have a piece centred in a box (the opponent's bottom piece
