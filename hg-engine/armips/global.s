@@ -16,6 +16,7 @@
 
 .include "armips/asm/no_partner_double_battles.s" // allows no partner double battles
 .include "armips/asm/coop_wide.s" // co-op: the game prepares the client's wider picture (sprite culling, battle slide-ins and outs)
+.include "armips/asm/coop_mystery_egg.s" // co-op: the hatched Mystery Egg is known by its origin, not by being a Togepi (random rules)
 
 .if FAIRY_TYPE_IMPLEMENTED == 1
 

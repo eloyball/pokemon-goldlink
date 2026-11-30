@@ -17,3 +17,6 @@ arm9 Script_RunNewCmd 080FB040
 arm9 CoopOv1_ScriptPeople 080FAE94
 arm9 CoopOv1_ScriptPeople 080FAE90
 arm9 CoopOv1_ScriptPeople 080FB24C
+# GetPartyMonSpecies (354): its entry at 0x020FAD00 + 354 * 4 (vanilla 0x0204D181). In Elm's lab the
+# Pokémon hatched from the randomized Mystery Egg reads as Togepi (src/coop_ov1/coop_walk_off.c).
+arm9 CoopOv1_PartyMonSpecies 080FB288

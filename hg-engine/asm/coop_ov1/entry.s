@@ -31,3 +31,8 @@ CoopOv1_HidePlaceholder:
     .thumb_set WalkOff_HandleLoadOverlay, 0x02006FF8
     .global WalkOff_UnloadOverlayByID
     .thumb_set WalkOff_UnloadOverlayByID, 0x02006F7C
+
+@ The game's GetPartyMonSpecies (script command 354, pret 152fe95ec asm/scrcmd_15.s
+@ ScrCmd_GetPartyMonSpecies), which CoopOv1_PartyMonSpecies runs outside Elm's lab.
+    .global Ov1_ScrCmd_GetPartyMonSpecies
+    .thumb_set Ov1_ScrCmd_GetPartyMonSpecies, 0x0204D180

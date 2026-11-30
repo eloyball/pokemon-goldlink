@@ -1,6 +1,7 @@
 #include "config.h"
 #include "types.h"
 #include "script.h"
+#include "constants/maps.h"
 #include "coop_sync.h"
 
 // The wider picture's walk-off and walk-in (UC11, rewritten for v0.7, UC16): HidePerson (script
@@ -28,4 +29,16 @@ BOOL CoopOv1_ScriptPeople(SCRIPTCONTEXT *ctx)
     wait = ((CoopWalkOutFunc)(0x023C0400 | 1))(ctx, sWalkOutLists, NULL);
     WalkOff_UnloadOverlayByID(COOP_OVERLAY_WALK_OUT);
     return wait;
+}
+
+// GetPartyMonSpecies (script command 354, routinepointers): in Elm's lab through Overlay 154 (the
+// Pokémon hatched from the Mystery Egg reads as Togepi there, whatever the randomizer made it:
+// src/individual/coop_walk_out.c), elsewhere the game's own, with no overlay to load.
+BOOL Ov1_ScrCmd_GetPartyMonSpecies(SCRIPTCONTEXT *ctx);
+
+BOOL CoopOv1_PartyMonSpecies(SCRIPTCONTEXT *ctx)
+{
+    if (ctx->fsys->location->mapId == MAP_T20R0101)
+        return CoopOv1_ScriptPeople(ctx);
+    return Ov1_ScrCmd_GetPartyMonSpecies(ctx);
 }

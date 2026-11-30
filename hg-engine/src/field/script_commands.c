@@ -40,8 +40,7 @@ BOOL ScrCmd_GiveEgg(SCRIPTCONTEXT *ctx)
     species = species & 0x7FF;
 
     // co-op Milestone 5: the room's randomizer replaces gift eggs with base
-    // forms (src/field/coop_challenge_random.c). The Togepi egg below stays:
-    // Elm checks the Togepi that hatches from it.
+    // forms (src/field/coop_challenge_random.c), the Togepi egg below too.
     u32 coopValue = Coop_ChallengeGiftSpecies(species | (form << 11));
     species = coopValue & 0x7FF;
     form = coopValue >> 11;
@@ -102,28 +101,38 @@ BOOL ScrCmd_GiveTogepiEgg(SCRIPTCONTEXT *ctx)
     togepi = AllocMonZeroed(11);
     ZeroMonData(togepi);
 
-    SetEggStats(togepi, SPECIES_TOGEPI, 1, profile, 3, sub_02017FE4(1, 13));
+    // co-op (v0.7.4; the v0.7.3 play test: Togepi on Fully random): the room's randomizer picks
+    // the Mystery Egg as the other gift eggs (src/field/coop_challenge_random.c). The game knows
+    // what hatches from it by the personality and gender saved below, not by its species
+    // (armips/asm/coop_mystery_egg.s): Elm's call and his Everstone follow any pick.
+    u32 value = Coop_ChallengeGiftSpecies(SPECIES_TOGEPI);
+    u32 form = value >> 11;
 
-    // SetMonData(togepi, MON_DATA_FORM, &form); // add form capability
+    SetEggStats(togepi, value & 0x7FF, 1, profile, 3, sub_02017FE4(1, 13));
 
-    // ClearMonMoves(pokemon);
-    // InitBoxMonMoveset(&pokemon->box);
+    if (form != 0) {
+        SetMonData(togepi, MON_DATA_FORM, &form); // the pick's form, and its moves
+        ClearMonMoves(togepi);
+        InitBoxMonMoveset(&togepi->box);
+    }
 
-    for (i = 0; i < 4; i++) {
-        if (!GetMonData(togepi, MON_DATA_MOVE1 + i, 0)) {
-            break;
+    if ((value & 0x7FF) == SPECIES_TOGEPI) {
+        for (i = 0; i < 4; i++) {
+            if (!GetMonData(togepi, MON_DATA_MOVE1 + i, 0)) {
+                break;
+            }
         }
+
+        if (i == 4) {
+            i = 3;
+        }
+
+        moveData = MOVE_EXTRASENSORY; // add extrasensory to the togepi
+        SetMonData(togepi, MON_DATA_MOVE1 + i, &moveData);
+
+        pp = GetMonData(togepi, MON_DATA_MOVE1MAXPP + i, 0);
+        SetMonData(togepi, MON_DATA_MOVE1PP + i, &pp);
     }
-
-    if (i == 4) {
-        i = 3;
-    }
-
-    moveData = MOVE_EXTRASENSORY; // add extrasensory to the togepi
-    SetMonData(togepi, MON_DATA_MOVE1 + i, &moveData);
-
-    pp = GetMonData(togepi, MON_DATA_MOVE1MAXPP + i, 0);
-    SetMonData(togepi, MON_DATA_MOVE1PP + i, &pp);
 
     if (CheckScriptFlag(HIDDEN_ABILITIES_FLAG) == 1) // add HA capability
     {
@@ -134,9 +143,10 @@ BOOL ScrCmd_GiveTogepiEgg(SCRIPTCONTEXT *ctx)
 
     PokeParty_Add(party, togepi);
 
-    sys_FreeMemoryEz(togepi);
-
+    // Read before it is freed (it was read after).
     SaveMisc_SetTogepiPersonalityGender(Sav2_Misc_get(fsys->savedata), GetMonData(togepi, MON_DATA_PERSONALITY, 0), GetMonData(togepi, MON_DATA_GENDER, 0));
+
+    sys_FreeMemoryEz(togepi);
 
     return FALSE;
 }
