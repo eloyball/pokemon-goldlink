@@ -2925,17 +2925,21 @@ static void Coop_ApplyLocalAvatar(FieldSystem *fsys, LocalMapObject *player)
 static void Coop_UpdateNeighbours(FieldSystem *fsys)
 {
     static s32 sLastX = -1, sLastZ = -1;
+    static u32 sLastMap;
     LocalMapObject *player = fsys->playerAvatar->mapObject;
+    u32 map = fsys->location->mapId;
 
     // Not while a task runs: run during a warp's arrival, the overlay's load broke the player's
     // movement (the region it loads into is in use then); walking toward a border, the next
     // zone's people are made out of view anyway (its blocks come into reach 12 tiles away).
-    if (player->xCurr == sLastX && player->yCurr == sLastZ)
+    // Also on a zone change without a new tile: the copies the crossing didn't adopt go at once.
+    if (player->xCurr == sLastX && player->yCurr == sLastZ && map == sLastMap)
         return;
     if (fsys->taskman != NULL)
         return; // again once the field is free (the tile isn't taken yet)
     sLastX = player->xCurr;
     sLastZ = player->yCurr;
+    sLastMap = map;
     HandleLoadOverlay(COOP_OVERLAY_WALK_OUT, 2);
     ((BOOL (*)(void *, u32 *, FieldSystem *))(0x023C0400 | 1))(NULL, NULL, fsys);
     UnloadOverlayByID(COOP_OVERLAY_WALK_OUT);

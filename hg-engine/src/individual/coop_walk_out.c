@@ -3,6 +3,9 @@
 #include "../../include/map_events_internal.h"
 #include "../../include/script.h"
 #include "../../include/coop_sync.h"
+#include "../../include/pokemon.h"
+#include "../../include/save.h"
+#include "../../include/constants/species.h"
 
 // ---------------------------------------------------------------------------
 // The wider picture's walk-off, v0.7 (UC16, dev/docs/unified-client/UC16_WIDE_NEIGHBOURS.md):
@@ -70,6 +73,10 @@ BOOL LONG_CALL FieldSystem_FlagCheck(FieldSystem *fsys, u16 flag);
 // pret 152fe95ec asm/scrcmd.s, asm/map_object.s (the labels carry the addresses).
 #define VANILLA_SHOW_PERSON         ((BOOL (*)(SCRIPTCONTEXT *))(0x02041FB8 | 1))
 #define VANILLA_MOVE_PERSON_FACING  ((BOOL (*)(SCRIPTCONTEXT *))(0x0204473C | 1))
+// pret MonIsFromTogepiEgg (sub_0206D8D0 before pret 247f27239): the player's Pokémon hatched from
+// Mr. Pokémon's Mystery Egg, whatever its species (armips/asm/coop_mystery_egg.s).
+#define MON_IS_FROM_MYSTERY_EGG     ((BOOL (*)(struct PartyPokemon *, void *))(0x0206D8D0 | 1))
+#define SCRCMD_PARTY_MON_SPECIES    354 // pret GetPartyMonSpecies slot, var
 #define MapObject_SetPositionFromXYZAndDirection ((void (*)(LocalMapObject *, u32, u32, u32, u32))(0x0205FC2C | 1))
 #define MapObject_SyncPosition      ((void (*)(LocalMapObject *))(0x02061070 | 1))
 
@@ -134,9 +141,9 @@ static BOOL WalkIn(SCRIPTCONTEXT *ctx, LocalMapObject *o, s32 x, s32 y, s32 z, u
 static BOOL HidePerson(SCRIPTCONTEXT *ctx, u32 *lists);
 static void Neighbours(FieldSystem *fsys);
 
-// Overlay 1's stub calls this for HidePerson, ShowPerson and MovePersonFacing (the command just
-// read: the halfword before the arguments); the field's frame, with no script, for the
-// neighbours' people.
+// Overlay 1's stub calls this for HidePerson, ShowPerson, MovePersonFacing and (in Elm's lab)
+// GetPartyMonSpecies (the command just read: the halfword before the arguments); the field's
+// frame, with no script, for the neighbours' people.
 BOOL __attribute__((section(".init"))) CoopWalkOut_Command(SCRIPTCONTEXT *ctx, u32 *lists, FieldSystem *field)
 {
     FieldSystem *fsys;
@@ -162,6 +169,24 @@ BOOL __attribute__((section(".init"))) CoopWalkOut_Command(SCRIPTCONTEXT *ctx, u
         if (o != NULL && WalkIn(ctx, o, o->xCurr, o->hCurr, o->yCurr, (u32)o->curFacing, lists))
             return ScrCmd_WaitMovement(ctx);
         return wait;
+    }
+    if (command == SCRCMD_PARTY_MON_SPECIES)
+    {
+        // Only in Elm's lab (src/coop_ov1/coop_walk_off.c): as the game's, but the Pokémon hatched
+        // from the Mystery Egg reads as Togepi, so Elm knows it under the random rules (his checks:
+        // Togepi, Togetic or Togekiss in the lead; v0.7.4).
+        struct PartyPokemon *mon = Party_GetMonByIndex(SaveData_GetPlayerPartyPtr(fsys->savedata),
+                                                       VarGet(fsys, HalfwordAt(arg)));
+        u16 *out = GetVarPointer(fsys, HalfwordAt(arg + 2));
+
+        ctx->script_ptr = arg + 4;
+        if (GetMonData(mon, MON_DATA_IS_EGG, NULL))
+            *out = SPECIES_NONE;
+        else if (MON_IS_FROM_MYSTERY_EGG(mon, fsys->savedata))
+            *out = SPECIES_TOGEPI;
+        else
+            *out = (u16)GetMonData(mon, MON_DATA_SPECIES, NULL);
+        return FALSE;
     }
     if (command == SCRCMD_MOVE_PERSON)
     {
@@ -406,6 +431,16 @@ static void Neighbours(FieldSystem *fsys)
         dz = o->yCurr - camZ;
         if ((u32)o->unkC == here)
         {
+            // A copy made for this zone that the crossing didn't adopt: the game adopts one only
+            // while its event's hide flag is clear, and the zone's own scripts can set it on the
+            // way in (Azalea's well grunt, FLAG_UNK_19F: the copy stood beside the grunt the
+            // harassment scene walks there, and talking to it ran script 0xFFFF: garbage, a
+            // crash; the v0.7.3 play test). Removed, as the game would never have made it.
+            if ((o->flags & MAPOBJECTFLAG_UNK25) && (u32)o->evFlagId == here)
+            {
+                MapObject_Remove(o);
+                continue;
+            }
             // This zone's people near a border: kept if the player crosses.
             if (!(o->flags & MAPOBJECTFLAG_UNK25) && MapAtTile(matrix, o->xCurr, o->yCurr) == here
                 && InReach(dx, dz, NEIGHBOUR_REMOVE_X, NEIGHBOUR_REMOVE_Z)
