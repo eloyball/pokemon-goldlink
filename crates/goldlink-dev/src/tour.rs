@@ -45,6 +45,10 @@ enum Step {
     /// keys (as the player's keyboard: what the window handles itself), P takes a screenshot
     /// and its raw screens.
     EnvWalk,
+    /// The debug warp (command 5) to GOLDLINK_DEV_TOUR_WARP's preset (include/coop_sync.h
+    /// enum CoopWarpPreset; 12 Elm's lab), for warp-keys; with `true`, GOLDLINK_DEV_TOUR_DEBUG's
+    /// command instead ("<command>:<argument>", decimal; nothing without it).
+    EnvWarp(bool),
     /// Power cycle straight into the game from the cart as it is now (after an in-game save), as
     /// GoldLink boots a world (`Emulator::boot_into_game`).
     Reboot,
@@ -431,6 +435,36 @@ const LEARN_STEPS: &[Step] = &[
     Step::Close,
 ];
 
+/// GOLDLINK_DEV_TOUR_ROUTE=forget (v0.7.4): as learn, but the move to forget is chosen: the
+/// summary's select-move screen (an evolution's new move opens the same), shots and raw screens,
+/// then a move picked (Down, A) and its confirmation.
+const FORGET_STEPS: &[Step] = &[
+    Step::Until(Scene::Overworld, 60 * 120),
+    Step::Wait(60),
+    Step::Debug(C::COOP_DEBUG_GIVE_TEST_MON as u8, 10),
+    Step::Wait(300),
+    Step::Debug(C::COOP_DEBUG_WILD_BATTLE as u8, 2),
+    Step::Until(Scene::Battle, 600),
+    Step::MashUntilMenu(
+        goldlink::goldlink_bridge::battle_ui::menu::KEEP_FORGET_MOVE,
+        60 * 120,
+    ),
+    Step::Wait(30),
+    Step::Press(Keys::A),
+    Step::Wait(240),
+    Step::Shot("forget-1"),
+    Step::Raw("forget-1"),
+    Step::Press(Keys::DOWN),
+    Step::Wait(40),
+    Step::Shot("forget-2"),
+    Step::Raw("forget-2"),
+    Step::Press(Keys::A),
+    Step::Wait(60),
+    Step::Shot("forget-3"),
+    Step::Raw("forget-3"),
+    Step::Close,
+];
+
 /// GOLDLINK_DEV_TOUR_ROUTE=levelup (v0.7.1): as learn, to the level-up's stats box (found on the
 /// top screen, raw top screens saved on the way), a shot of it over the band.
 const LEVELUP_STEPS: &[Step] = &[
@@ -626,6 +660,26 @@ const STATE_LOOK_STEPS: &[Step] = &[
     Step::Poke,
     Step::EnvWalk,
     Step::Wait(120),
+    Step::Shot("walked"),
+    Step::Raw("walked"),
+    Step::Dump("walked"),
+    Step::Close,
+];
+
+/// GOLDLINK_DEV_TOUR_ROUTE=warp-keys (v0.7.4): the debug warp to GOLDLINK_DEV_TOUR_WARP's
+/// preset, a shot, then GOLDLINK_DEV_TOUR_KEYS's moves (as state-look; P takes a shot on the way).
+const WARP_KEYS_STEPS: &[Step] = &[
+    Step::Until(Scene::Overworld, 60 * 120),
+    Step::Wait(120),
+    Step::EnvWarp(true),
+    Step::Wait(60),
+    Step::EnvWarp(false),
+    Step::Wait(240),
+    Step::Until(Scene::Overworld, 900),
+    Step::Wait(60),
+    Step::Shot("warped"),
+    Step::EnvWalk,
+    Step::Wait(60),
     Step::Shot("walked"),
     Step::Raw("walked"),
     Step::Dump("walked"),
@@ -2639,12 +2693,14 @@ fn steps() -> &'static [Step] {
         Ok("intro") => intro_steps(),
         Ok("learn") => LEARN_STEPS,
         Ok("levelup") => LEVELUP_STEPS,
+        Ok("forget") => FORGET_STEPS,
         Ok("gym") => GYM_STEPS,
         Ok("gym-reload") => GYM_RELOAD_STEPS,
         Ok("gym-elevator") => GYM_ELEVATOR_STEPS,
         Ok("gym-glass") => GYM_GLASS_STEPS,
         Ok("gym-glass-rec") => GYM_GLASS_REC_STEPS,
         Ok("state-look") => STATE_LOOK_STEPS,
+        Ok("warp-keys") => WARP_KEYS_STEPS,
         Ok("mega") => MEGA_STEPS,
         Ok("fight") => FIGHT_STEPS,
         Ok("naming") => NAMING_STEPS,
@@ -3480,6 +3536,33 @@ impl FrameHook for TourHook {
             Step::Touch(x, y) => {
                 input.touch = Some((x, y));
                 s.holding = 6;
+                true
+            }
+            Step::EnvWarp(other) => 'env: {
+                let (cmd, arg) = if other {
+                    let Some((c, a)) =
+                        std::env::var("GOLDLINK_DEV_TOUR_DEBUG").ok().and_then(|v| {
+                            let (c, a) = v.split_once(':')?;
+                            Some((c.parse::<u8>().ok()?, a.parse::<u8>().ok()?))
+                        })
+                    else {
+                        break 'env true;
+                    };
+                    (c, a)
+                } else {
+                    let arg = std::env::var("GOLDLINK_DEV_TOUR_WARP")
+                        .ok()
+                        .and_then(|v| v.parse::<u8>().ok())
+                        .unwrap_or(0);
+                    (C::COOP_DEBUG_WARP as u8, arg)
+                };
+                s.seq = s.seq.wrapping_add(1).max(1);
+                let ram = emu.nds.main_ram_mut();
+                ram[at + DEBUG_RESULT] = 0;
+                ram[at + DEBUG_CMD] = cmd;
+                ram[at + DEBUG_ARG] = arg;
+                ram[at + DEBUG_SEQ] = s.seq;
+                s.pending = Some((s.seq, cmd, 0));
                 true
             }
             Step::Debug(cmd, arg) => {
