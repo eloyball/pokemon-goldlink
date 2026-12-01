@@ -14,6 +14,7 @@
 #include "overlay.h"
 #include "pokemon.h"
 #include "q412.h"
+#include "system.h"
 
 // function declarations
 int CalcBaseDamage(void *bw, struct BattleStruct *sp, int moveno, u32 side_cond, u32 field_cond, u16 pow, u8 type, u8 attacker, u8 defender, u8 critical);
@@ -21,7 +22,96 @@ int CalcBaseDamage(void *bw, struct BattleStruct *sp, int moveno, u32 side_cond,
 void CalcDamageOverall(void *bw, struct BattleStruct *sp);
 int AdjustDamageForRoll(void *bw, struct BattleStruct *sp, int damage);
 
+static int CalcBaseDamageUncached(void *bw, struct BattleStruct *sp, int moveno, u32 field_cond, u8 attacker, u8 defender, u8 critical);
+
+// ---------------------------------------------------------------------------
+// The trainer AI's damage cache (dev/docs/LINK_BATTLE_SPEED.md §7).
+//
+// While the moves are chosen, vanilla's trainer AI asks for the same damage values over and
+// over: each AI command that compares damage recomputes every move's (trainer_ai.c
+// TrainerAI_CalcAllDamage), for every move it scores and every target. A doubles turn against
+// two AI battlers made ~370 calls, and each one loads overlay 138 from the cartridge and
+// unloads it: the game stood still for ~12 s a turn (a team boss's host, and every other game
+// waiting on it).
+//
+// Nothing a damage value depends on changes while the moves are chosen (no move runs, no HP
+// or stat changes), and this function draws no random number (the roll is applied by the
+// callers). So within one frame of the selection each value is computed once, keyed by
+// everything the function takes that isn't battle state: the move, attacker, defender, the
+// critical multiplier and the field conditions. Outside the selection nothing is cached.
+// Calls that change battle state themselves are never cached and start the cache over:
+// Beat Up (advances beat_up_count) and an attacker under Me First (its counters).
+// ---------------------------------------------------------------------------
+
+#define AI_DAMAGE_CACHE_SLOTS 48
+
+struct AIDamageCacheEntry
+{
+    u32 fieldCond;
+    s32 damage;
+    u16 move;
+    u8 attacker;
+    u8 defender;
+    u8 critical;
+};
+
+struct AIDamageCache
+{
+    const struct BattleStruct *sp; // the battle the values belong to
+    u32 frame;                     // gSystem.vblankCounter when they were computed
+    u32 count;
+    struct AIDamageCacheEntry entries[AI_DAMAGE_CACHE_SLOTS];
+};
+
+// In .data: the battle code's overlay is loaded again with every battle, and .bss is never
+// cleared (the frame and battle checks would still reject stale values).
+static struct AIDamageCache sAIDamageCache __attribute__((section(".data"))) = { .count = 0 };
+
+static BOOL AIDamageCache_Applies(struct BattleStruct *sp, int moveno, u8 attacker)
+{
+    return sp->server_seq_no == CONTROLLER_COMMAND_SELECTION_SCREEN_INPUT
+        && moveno != MOVE_BEAT_UP
+        && attacker < CLIENT_MAX
+        && !sp->battlemon[attacker].moveeffect.meFirstFlag;
+}
+
 int CalcBaseDamage(void *bw, struct BattleStruct *sp, int moveno, u32 side_cond UNUSED, u32 field_cond, u16 pow UNUSED, u8 type UNUSED, u8 attacker, u8 defender, u8 critical)
+{
+    struct AIDamageCache *cache = &sAIDamageCache;
+    struct AIDamageCacheEntry *entry;
+    int damage;
+    u32 i;
+
+    if (!AIDamageCache_Applies(sp, moveno, attacker)) {
+        cache->count = 0;
+        return CalcBaseDamageUncached(bw, sp, moveno, field_cond, attacker, defender, critical);
+    }
+    if (cache->sp != sp || cache->frame != gSystem.vblankCounter) {
+        cache->sp = sp;
+        cache->frame = gSystem.vblankCounter;
+        cache->count = 0;
+    }
+    for (i = 0; i < cache->count; i++) {
+        entry = &cache->entries[i];
+        if (entry->move == moveno && entry->attacker == attacker && entry->defender == defender
+            && entry->critical == critical && entry->fieldCond == field_cond) {
+            return entry->damage;
+        }
+    }
+    damage = CalcBaseDamageUncached(bw, sp, moveno, field_cond, attacker, defender, critical);
+    if (cache->count < AI_DAMAGE_CACHE_SLOTS) {
+        entry = &cache->entries[cache->count++];
+        entry->move = (u16)moveno;
+        entry->attacker = attacker;
+        entry->defender = defender;
+        entry->critical = critical;
+        entry->fieldCond = field_cond;
+        entry->damage = damage;
+    }
+    return damage;
+}
+
+static int CalcBaseDamageUncached(void *bw, struct BattleStruct *sp, int moveno, u32 field_cond, u8 attacker, u8 defender, u8 critical)
 {
     struct DamageCalcStruct damageCalc = { 0 };
 
